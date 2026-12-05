@@ -44,3 +44,8 @@ Requires the .NET 8 SDK:
     dotnet publish src/App/App.csproj -c Release -r win-x64 --self-contained
 
 (or `linux-x64`, `osx-arm64`, `osx-x64`). `build.sh` builds all four and the archives.
+
+## Credits
+The mod catalogue comes from [libidinous_loader_providers](https://gitgud.io/AblativeAbsolute/libidinous_loader_providers)
+by AblativeAbsolute and contributors, used by [Libidinous Loader](https://gitgud.io/AblativeAbsolute/libidinous_loader).
+RJW Mod Manager is not affiliated with these projects. Mods belong to their authors.
