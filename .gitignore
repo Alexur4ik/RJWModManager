@@ -1,0 +1,9 @@
+bin/
+obj/
+out/
+logs/
+cache/
+repos/
+settings.json
+*.user
+.vs/
