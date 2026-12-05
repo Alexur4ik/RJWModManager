@@ -4,7 +4,7 @@ A mod manager for a RimWorld + RJW modpack on Windows, Linux and macOS.
 Shows installed mods, checks compatibility, updates git-installed mods and finds
 new RJW add-ons, including add-ons for the add-ons you already have.
 
-*My first project — made with the help of AI. (AI as an assistant for certain matters) *
+*My first project — made with the help of AI. (AI as an assistant for certain matters)*
 
 ## Download
 
