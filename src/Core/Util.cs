@@ -34,7 +34,7 @@ namespace RJWModManager
                 SessionFile = Path.Combine(Dir, "session_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + ".log");
                 file = new StreamWriter(SessionFile, false, new UTF8Encoding(true)); file.AutoFlush = true;
                 Cleanup("session_*.log", 30); Cleanup("filter_*.txt", 30); Cleanup("compat_*.txt", 20);
-                file.WriteLine("RJW Mod Manager " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version +
+                file.WriteLine("RJW Mod Manager " + (System.Reflection.Assembly.GetEntryAssembly() ?? System.Reflection.Assembly.GetExecutingAssembly()).GetName().Version +
                                " | " + Environment.OSVersion + " | .NET " + Environment.Version + " | " + (Environment.Is64BitProcess ? "x64" : "x86") +
                                L.T(" | ядер ") + Environment.ProcessorCount + " | " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             }
@@ -273,7 +273,7 @@ namespace RJWModManager
                 var psi = new ProcessStartInfo(exe, args);
                 psi.UseShellExecute = false; psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
-                psi.StandardOutputEncoding = Encoding.UTF8; psi.StandardErrorEncoding = Encoding.UTF8;
+                psi.StandardOutputEncoding = Encoding.Latin1; psi.StandardErrorEncoding = Encoding.Latin1;   // byte-preserving; decoded in Dec()
                 if (cwd != null) psi.WorkingDirectory = cwd;
                 psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
                 psi.EnvironmentVariables["GCM_INTERACTIVE"] = "never";
@@ -286,11 +286,41 @@ namespace RJWModManager
                     p.BeginOutputReadLine(); p.BeginErrorReadLine();
                     if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } res.Exit = -2; res.Err = L.T("таймаут"); return res; }
                     p.WaitForExit();
-                    res.Exit = p.ExitCode; res.Out = so.ToString(); res.Err = se.ToString();
+                    res.Exit = p.ExitCode; res.Out = Dec(so.ToString()); res.Err = Dec(se.ToString());
                 }
             }
             catch (Exception ex) { res.Exit = -1; res.Err = ex.Message; }
             return res;
+        }
+        static readonly UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
+        static Encoding[] local;
+        /// <summary>Text read as Latin-1 (1 char = 1 byte) → UTF-8; if it isn't valid UTF-8 (Windows system messages),
+        /// the local OEM or ANSI code page, whichever reads more like real words.</summary>
+        static string Dec(string latin1)
+        {
+            if (string.IsNullOrEmpty(latin1)) return latin1;
+            var b = Encoding.Latin1.GetBytes(latin1);
+            try { return strictUtf8.GetString(b); }
+            catch (DecoderFallbackException) { }
+            try
+            {
+                if (local == null)
+                {
+                    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                    var ti = System.Globalization.CultureInfo.CurrentCulture.TextInfo;
+                    local = new[] { ti.OEMCodePage, ti.ANSICodePage }.Distinct().Select(cp => { try { return Encoding.GetEncoding(cp); } catch { return null; } }).Where(e => e != null).ToArray();
+                }
+                string best = null; int bestScore = -1;
+                foreach (var e in local)
+                {
+                    var s = e.GetString(b);
+                    int score = s.Count(c => char.IsLetter(c) && c > 127 && char.IsLower(c) && "оеаинтсрвлкмдпуяыьгзбчйхжшюцщэфёõéèàáíóúäöüçñ".IndexOf(c) >= 0);
+                    if (score > bestScore) { best = s; bestScore = score; }
+                }
+                if (best != null) return best;
+            }
+            catch { }
+            return Encoding.UTF8.GetString(b);
         }
         public static string Q(string s) { return "\"" + s.Replace("\"", "\\\"") + "\""; }
     }

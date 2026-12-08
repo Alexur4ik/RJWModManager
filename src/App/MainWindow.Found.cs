@@ -19,11 +19,110 @@ namespace RJWModManager
         CheckBox sLL, sGG, sGH, sWiki, sAoA, sOnlyVer, sCopies, sFresh; TextBlock lblHidden; Preview prevFound;
         readonly Dictionary<string, List<Candidate>> copies = new Dictionary<string, List<Candidate>>();
         readonly HashSet<string> expanded = new HashSet<string>();
+        CheckBox sBySource;
+        readonly HashSet<string> collapsedSrc = new HashSet<string>();      // source groups the user closed
+        readonly HashSet<string> checkedKeys = new HashSet<string>();       // checked mods (by repository), shared by all their rows
+        bool syncingChecks;
+
+        /// <summary>A mod row: the same mod can appear under several source groups, so the row is keyed by group too.</summary>
+        sealed class FRef
+        {
+            public readonly Candidate C; public readonly string Grp; public readonly bool Child;
+            public FRef(Candidate c, string grp, bool child) { C = c; Grp = grp; Child = child; }
+            public override bool Equals(object o) { var x = o as FRef; return x != null && ReferenceEquals(x.C, C) && x.Grp == Grp && x.Child == Child; }
+            public override int GetHashCode() { return C.GetHashCode() ^ (Grp ?? "").GetHashCode() ^ (Child ? 1 : 0); }
+        }
+        /// <summary>The header row of a source group.</summary>
+        sealed class GHead
+        {
+            public readonly string Grp; public GHead(string g) { Grp = g; }
+            public override bool Equals(object o) { var x = o as GHead; return x != null && x.Grp == Grp; }
+            public override int GetHashCode() { return Grp.GetHashCode() ^ 0x5a5a; }
+        }
+        static readonly string[] SrcOrder = { "ll", "wiki", "gitgud", "gitlab", "codeberg", "github", "aoa", "other" };
+        static string SrcName(string g)
+        {
+            switch (g)
+            {
+                case "ll": return L.T("Каталог Libidinous Loader");
+                case "wiki": return L.T("Вики RJW");
+                case "gitgud": return "GitGud";
+                case "gitlab": return "GitLab.com";
+                case "codeberg": return "Codeberg";
+                case "github": return "GitHub";
+                case "aoa": return L.T("Аддоны для ваших модов");
+                default: return L.T("Другие");
+            }
+        }
+        /// <summary>Which search points found this mod.</summary>
+        static IEnumerable<string> SrcOf(Candidate c)
+        {
+            bool any = false;
+            if (c.Sources.Any(x => x.StartsWith("LL:"))) { any = true; yield return "ll"; }
+            if (c.Sources.Any(x => x.StartsWith("Вики"))) { any = true; yield return "wiki"; }
+            if (c.Sources.Contains("GitGud")) { any = true; yield return "gitgud"; }
+            if (c.Sources.Contains("GitLab.com")) { any = true; yield return "gitlab"; }
+            if (c.Sources.Contains("Codeberg")) { any = true; yield return "codeberg"; }
+            if (c.Sources.Contains("GitHub")) { any = true; yield return "github"; }
+            if (c.Rank == 1) { any = true; yield return "aoa"; }
+            if (!any) yield return "other";
+        }
+        List<Candidate> CheckedCands()
+        {
+            if (disc == null) return new List<Candidate>();
+            return disc.Snapshot().Where(c => checkedKeys.Contains(c.Key)).ToList();
+        }
+        /// <summary>A check mark on one row of a mod applies to all its rows; on a group header — to every mod of the group.</summary>
+        void OnRowChecked(TRow r)
+        {
+            if (syncingChecks || lvFound == null) return;
+            if (r.Tag is GHead)
+            {
+                var g = ((GHead)r.Tag).Grp;
+                foreach (var x in lvFound.Rows.Where(x => x.Tag is FRef && ((FRef)x.Tag).Grp == g && !((FRef)x.Tag).Child))
+                    if (r.Checked) checkedKeys.Add(((FRef)x.Tag).C.Key); else checkedKeys.Remove(((FRef)x.Tag).C.Key);
+                if (groupMembers.ContainsKey(g)) foreach (var c in groupMembers[g]) if (r.Checked) checkedKeys.Add(c.Key); else checkedKeys.Remove(c.Key);
+            }
+            else if (r.Tag is FRef)
+            {
+                var c = ((FRef)r.Tag).C;
+                if (r.Checked) checkedKeys.Add(c.Key); else checkedKeys.Remove(c.Key);
+            }
+            else return;
+            SyncChecks();
+        }
+        readonly Dictionary<string, List<Candidate>> groupMembers = new Dictionary<string, List<Candidate>>();
+        void SyncChecks()
+        {
+            syncingChecks = true;
+            try
+            {
+                foreach (var x in lvFound.Rows)
+                {
+                    if (x.Tag is FRef) x.Checked = checkedKeys.Contains(((FRef)x.Tag).C.Key);
+                    else if (x.Tag is GHead)
+                    {
+                        List<Candidate> m; groupMembers.TryGetValue(((GHead)x.Tag).Grp, out m);
+                        x.Checked = m != null && m.Count > 0 && m.All(c => checkedKeys.Contains(c.Key));
+                    }
+                }
+            }
+            finally { syncingChecks = false; }
+        }
+        void ToggleSource(string g, bool? open = null)
+        {
+            bool isOpen = !collapsedSrc.Contains(g);
+            bool want = open ?? !isOpen;
+            if (want == isOpen) return;
+            if (want) collapsedSrc.Remove(g); else collapsedSrc.Add(g);
+            FillFound();
+        }
+
         readonly HashSet<string> headFetchAsked = new HashSet<string>(); readonly List<Candidate> needHeadAbout = new List<Candidate>();
 
         Control FoundPage()
         {
-            lvFound = new Table(true, "Группа|74", "Название|370", "Установлен|180", "Статус|150", "Несовместим с|210", "Связь|250", "Версии|110", "Дата обновления|130", "★|46", "Источник|150", "Репозиторий|260", "Описание|420");
+            lvFound = new Table(true, "Группа|90", "Название|370", "Установлен|180", "Статус|150", "Несовместим с|210", "Связь|250", "Версии|110", "Дата обновления|130", "★|46", "Источник|150", "Репозиторий|260", "Описание|420");
             lvFound.Sortable = false;      // groups keep their order: main repository first, its copies under it
             tbFoundDetails = K.Details();
             sLL = K.Chk("Libidinous Loader", S.SrcLL); sGG = K.Chk("GitGud / GitLab / Codeberg", S.SrcGitGud); sGH = K.Chk("GitHub", S.SrcGitHub);
@@ -34,6 +133,9 @@ namespace RJWModManager
             cbFoundFilter.SelectionChanged += (s, e) => FillFound();
             sOnlyVer = K.Chk(L.T("только с поддержкой версии игры"), false); sOnlyVer.IsCheckedChanged += (s, e) => FillFound();
             sCopies = K.Chk(L.T("не группировать копии"), false); sCopies.IsCheckedChanged += (s, e) => FillFound();
+            sBySource = K.Chk(L.T("по источникам"), S.FoundBySource);
+            sBySource.IsCheckedChanged += (s, e) => { S.FoundBySource = sBySource.On(); try { S.Save(); } catch { } FillFound(); };
+            TRow.CheckedChanged += OnRowChecked;
             tbFoundFilter = K.Text(180); K.Debounce(tbFoundFilter, FillFound);
             lblHidden = K.Lbl("", "muted");
             Image pic; TextBlock note;
@@ -51,21 +153,30 @@ namespace RJWModManager
                 K.Btn(L.T("Прочитать About.xml выбранных"), FetchSelectedAbout),
                 K.BtnAsync(L.T("Журнал фильтра"), async () => { if (File.Exists(FilterLogPath)) Open(FilterLogPath); else await Dlg.Info(L.T("Журнал появится после первого поиска.")); }),
                 K.Btn(L.T("Снять выделение"), () => ClearSel(lvFound, tbFoundDetails, prevFound)),
-                K.Btn(L.T("Раскрыть все группы"), () => { foreach (var k in copies.Where(x => x.Value.Count > 0).Select(x => x.Key)) expanded.Add(k); FillFound(); }),
-                K.Btn(L.T("Свернуть все"), () => { expanded.Clear(); FillFound(); }));
-            var bar4 = K.Bar(K.Lbl(L.T("Показать:")), cbFoundFilter, sOnlyVer, sCopies, K.Lbl(L.T("Поиск:")), tbFoundFilter, lblHidden);
+                K.Btn(L.T("Раскрыть копии"), () => { foreach (var k in copies.Where(x => x.Value.Count > 0).Select(x => x.Key)) expanded.Add(k); FillFound(); }),
+                K.Btn(L.T("Свернуть копии"), () => { expanded.Clear(); FillFound(); }),
+                K.Btn(L.T("Развернуть источники"), () => { collapsedSrc.Clear(); FillFound(); }),
+                K.Btn(L.T("Свернуть источники"), () => { foreach (var g in SrcOrder) collapsedSrc.Add(g); FillFound(); }));
+            var bar4 = K.Bar(K.Lbl(L.T("Показать:")), cbFoundFilter, K.Lbl(L.T("Поиск:")), tbFoundFilter, sBySource, sCopies, sOnlyVer, lblHidden);
 
             lvFound.G.SelectionChanged += (s, e) => { var c = SelCand(); if (c != null) ShowCand(c); else tbFoundDetails.Text = ""; };
-            lvFound.G.DoubleTapped += (s, e) => { var c = SelCand(); if (c == null) return; if (IsGroupHead(c)) ToggleGroup(c); else Open(c.WebUrl); };
+            lvFound.G.DoubleTapped += (s, e) =>
+            {
+                var h = lvFound.SelectedTag as GHead; if (h != null) { ToggleSource(h.Grp); return; }
+                var c = SelCand(); if (c == null) return; if (IsGroupHead(c)) ToggleGroup(c); else Open(c.WebUrl);
+            };
             lvFound.G.CellPointerPressed += (s, e) =>
-            {   // a click on the ▶ column opens / closes the group
+            {   // a click on the ▶ column opens / closes the group (a source group on its header row)
                 if (lvFound.G.Columns.IndexOf(e.Column) != 1) return;
-                var r = e.Row.DataContext as TRow; if (r == null) return;
-                if (e.PointerPressedEventArgs.ClickCount == 1) ToggleGroup((Candidate)r.Tag);
+                var r = e.Row.DataContext as TRow; if (r == null || e.PointerPressedEventArgs.ClickCount != 1) return;
+                if (r.Tag is GHead) ToggleSource(((GHead)r.Tag).Grp);
+                else if (r.Tag is FRef) ToggleGroup(((FRef)r.Tag).C);
             };
             lvFound.G.KeyDown += (s, e) =>
             {
-                if (e.Key == Key.Escape) { ClearSel(lvFound, tbFoundDetails, prevFound); e.Handled = true; return; }
+                if (e.Key == Key.Escape) { ClearSel(lvFound, tbFoundDetails, prevFound); checkedKeys.Clear(); SyncChecks(); e.Handled = true; return; }
+                var h = lvFound.SelectedTag as GHead;
+                if (h != null && (e.Key == Key.Right || e.Key == Key.Left)) { ToggleSource(h.Grp, e.Key == Key.Right); e.Handled = true; return; }
                 var c = SelCand(); if (c == null) return;
                 if (e.Key == Key.Right) { ToggleGroup(c, true); e.Handled = true; }
                 else if (e.Key == Key.Left) { ToggleGroup(c, false); e.Handled = true; }
@@ -87,7 +198,7 @@ namespace RJWModManager
             }
             catch (Exception ex) { Log.E("Журнал фильтра не записан", ex); }
         }
-        Candidate SelCand() { return lvFound.SelectedTag as Candidate; }
+        Candidate SelCand() { var r = lvFound.SelectedTag as FRef; return r != null ? r.C : null; }
 
         async Task StartSearch()
         {
@@ -118,7 +229,7 @@ namespace RJWModManager
             disc.Progress = SetStatus;
             disc.Changed = c => { foundDirty = true; };
             cts = new CancellationTokenSource();
-            var tok = cts.Token; var d = disc; expanded.Clear(); headFetchAsked.Clear(); needHeadAbout.Clear();
+            var tok = cts.Token; var d = disc; expanded.Clear(); headFetchAsked.Clear(); needHeadAbout.Clear(); checkedKeys.Clear();
             Log.W("Поиск: источники — " + string.Join(", ", new[] { S.SrcLL ? "LL" : null, S.SrcGitGud ? "GitGud/GitLab/Codeberg" : null, S.SrcGitHub ? "GitHub" + (string.IsNullOrEmpty(Http.GitHubToken) ? "" : " (с токеном)") : null, S.SrcWiki ? "вики" : null, S.SrcAddonOfAddon ? "аддоны для аддонов" : null }.Where(x => x != null)));
             RunBg(L.T("Поиск модов"), () =>
             {
@@ -230,15 +341,46 @@ namespace RJWModManager
                 Func<Candidate, bool> hit = x => NormSearch(x.DisplayName + " " + x.Repo + " " + x.Description + " " + x.Relation + " " + x.PackageId).Contains(f);
                 rows = rows.Where(c => { List<Candidate> g; return hit(c) || (copies.TryGetValue(c.Key, out g) && g.Any(hit)); }).ToList();
             }
-            foreach (var c in rows)
+            Action<IEnumerable<Candidate>, string> emit = (heads, grp) =>
             {
-                List<Candidate> cp; copies.TryGetValue(c.Key, out cp);
-                bool open = cp != null && cp.Count > 0 && expanded.Contains(c.Key);
-                outRows.Add(FoundRow(c, cp, open, false));
-                if (c.About == null && !c.AboutTried && c.CloneUrl != null && headFetchAsked.Add(c.Key)) needHeadAbout.Add(c);
-                if (open) foreach (var x in cp.OrderByDescending(x => x.Has(Db.GameVersion)).ThenByDescending(x => x.Updated ?? DateTime.MinValue)) outRows.Add(FoundRow(x, null, false, true));
+                foreach (var c in heads)
+                {
+                    List<Candidate> cp; copies.TryGetValue(c.Key, out cp);
+                    bool open = cp != null && cp.Count > 0 && expanded.Contains(c.Key);
+                    outRows.Add(FoundRow(c, cp, open, false, grp));
+                    if (c.About == null && !c.AboutTried && c.CloneUrl != null && headFetchAsked.Add(c.Key)) needHeadAbout.Add(c);
+                    if (open) foreach (var x in cp.OrderByDescending(x => x.Has(Db.GameVersion)).ThenByDescending(x => x.Updated ?? DateTime.MinValue)) outRows.Add(FoundRow(x, null, false, true, grp));
+                }
+            };
+            groupMembers.Clear();
+            if (sBySource.On())
+            {
+                // one group per search point; a mod found by several of them is shown in each (its check mark is shared)
+                var t = Pal.Cur;
+                foreach (var g in SrcOrder)
+                {
+                    var heads = rows.Where(c =>
+                    {
+                        if (SrcOf(c).Contains(g)) return true;
+                        List<Candidate> cp; return copies.TryGetValue(c.Key, out cp) && cp.Any(x => SrcOf(x).Contains(g));
+                    }).ToList();
+                    if (heads.Count == 0) continue;
+                    groupMembers[g] = heads;
+                    bool open = !collapsedSrc.Contains(g);
+                    var cells = new string[12];
+                    for (int i = 0; i < cells.Length; i++) cells[i] = "";
+                    cells[0] = open ? "▼" : "▶";
+                    cells[1] = SrcName(g) + "   —   " + heads.Count + " " + L.T("модов") + (open ? "" : L.T("   (свёрнуто)"));
+                    cells[2] = heads.Count(c => c.Installed) > 0 ? L.T("установлено: ") + heads.Count(c => c.Installed) : "";
+                    var hr = new TRow(new GHead(g), cells, Pal.Br(t.Fore), Pal.Br(t.Header), L.T("Клик по ▼/▶ или двойной клик — свернуть/развернуть; галочка — отметить все моды группы")) { IsHeader = true };
+                    hr.Paint(0, Pal.Br(t.Accent)).Paint(2, Pal.Br(t.Muted)).Bold(1);
+                    outRows.Add(hr);
+                    if (open) emit(heads, g);
+                }
             }
+            else emit(rows, "");
             lvFound.SetRows(outRows);
+            SyncChecks();
             if (needHeadAbout.Count > 0 && disc != null)
             {   // group heads whose About.xml was never read (their copies came from the cache): read them now
                 var need = needHeadAbout.ToList(); needHeadAbout.Clear(); var d = disc;
@@ -251,7 +393,7 @@ namespace RJWModManager
             SetNavText(P_FOUND, list.Count.ToString());
         }
 
-        TRow FoundRow(Candidate c, List<Candidate> cp, bool open, bool child)
+        TRow FoundRow(Candidate c, List<Candidate> cp, bool open, bool child, string grp)
         {
             var t = Pal.Cur;
             int n = cp != null ? cp.Count : 0;
@@ -273,7 +415,8 @@ namespace RJWModManager
             else { inst = InstalledText(c, out si); st = CandStatus(c, out ss); }
             var back = c.IncompatWith.Count > 0 ? t.RowErr : c.Rank == 1 && !c.Installed ? t.RowMine : t.Input;
             if (child) back = Pal.Blend(back, t.Fore, 0.05);
-            var r = new TRow(c, new[] { arrow, name, inst, st, c.IncompatWith.Count > 0 ? "✖ " + string.Join(", ", c.IncompatWith) : "", c.Relation, string.Join(", ", c.Versions),
+            if (grp != "") arrow = "   " + arrow;      // indented under the source header
+            var r = new TRow(new FRef(c, grp, child), new[] { arrow, name, inst, st, c.IncompatWith.Count > 0 ? "✖ " + string.Join(", ", c.IncompatWith) : "", c.Relation, string.Join(", ", c.Versions),
                 c.Updated.HasValue ? c.Updated.Value.ToString("yyyy-MM-dd") : "", c.Stars >= 0 ? c.Stars.ToString() : "", L.Sources(c.SourcesText), c.Host + "/" + c.Repo, U.Short(c.Description, 200) },
                 B(c.Installed ? t.Muted : t.Fore), B(back), c.DisplayName + "\n" + c.WebUrl + (n > 0 ? L.T("\nКлик по ▶ или двойной клик — показать копии") : ""));
             r.Paint(0, B(t.Accent));
@@ -358,7 +501,7 @@ namespace RJWModManager
 
         void FetchSelectedAbout()
         {
-            var sel = new[] { SelCand() }.Where(x => x != null).Concat(lvFound.CheckedTags.Cast<Candidate>()).Distinct().Where(c => c.CloneUrl != null).ToList();
+            var sel = new[] { SelCand() }.Where(x => x != null).Concat(CheckedCands()).Distinct().Where(c => c.CloneUrl != null).ToList();
             if (sel.Count == 0 || disc == null) return;
             var d = disc;
             RunBg(L.T("Чтение About.xml (") + sel.Count + ")", () =>
@@ -374,7 +517,8 @@ namespace RJWModManager
 
         async Task InstallChecked()
         {
-            var sel = lvFound.CheckedTags.Cast<Candidate>().ToList();
+            var sel = CheckedCands();
+            if (sel.Count == 0) sel = lvFound.SelectedTags.OfType<FRef>().Select(r => r.C).Distinct().ToList();
             if (sel.Count == 0) { await Dlg.Info(L.T("Отметьте галочками моды для установки.")); return; }
             if (Db == null || !Directory.Exists(Db.ModsDir)) { await Dlg.Info(L.T("Папка Mods не найдена: ") + (Db != null ? Db.ModsDir : "")); return; }
             if (sel.Any(c => c.ZipUrl == null) && !Git.Available) { await Dlg.Info(Platform.GitInstallHint()); return; }
@@ -435,7 +579,13 @@ namespace RJWModManager
                     }
                     results.Add(c.DisplayName + ": " + r); Log.W("  " + c.DisplayName + ": " + r);
                 }
-            }, async () => { await Dlg.Info(string.Join("\n", results), L.T("Установка")); Rescan(); });
+            }, async () =>
+            {
+                await Dlg.Info(string.Join("\n", results), L.T("Установка"));
+                var bad = results.FirstOrDefault(Git.LooksBroken);
+                if (bad != null) await GitBrokenDialog(bad);
+                Rescan();
+            });
         }
 
         /// <summary>Skip / Replace / Install alongside / Cancel, with "the same for the rest".</summary>

@@ -25,13 +25,17 @@ namespace RJWModManager
     {
         public event PropertyChangedEventHandler PropertyChanged;
         public object Tag;
+        /// <summary>Raised when the user (or code) changes the check mark.</summary>
+        public static event Action<TRow> CheckedChanged;
         public string[] Cells { get; private set; }
         public IBrush[] Fore { get; private set; }
         public FontWeight[] W { get; private set; }
         public IBrush Back { get; private set; }
         public string Tip { get; private set; }
         bool chk;
-        public bool Checked { get { return chk; } set { if (chk != value) { chk = value; Raise("Checked"); } } }
+        public bool Checked { get { return chk; } set { if (chk != value) { chk = value; Raise("Checked"); var h = CheckedChanged; if (h != null) h(this); } } }
+        /// <summary>Header rows of groups (not mods) — the Found page uses them for source groups.</summary>
+        public bool IsHeader;
 
         public TRow(object tag, string[] cells, IBrush fore, IBrush back, string tip = null)
         {
@@ -64,15 +68,21 @@ namespace RJWModManager
             this.checks = checks; first = checks ? 1 : 0;
             G = new DataGrid
             {
-                ItemsSource = items, IsReadOnly = !checks, SelectionMode = DataGridSelectionMode.Single,
+                ItemsSource = items, IsReadOnly = !checks, SelectionMode = checks ? DataGridSelectionMode.Extended : DataGridSelectionMode.Single,
                 CanUserResizeColumns = true, CanUserReorderColumns = true, CanUserSortColumns = true,
                 HeadersVisibility = DataGridHeadersVisibility.Column, AutoGenerateColumns = false,
             };
             if (checks)
             {
+                // header check box: check / uncheck every row in the table (what the filter shows)
+                var all = new CheckBox { MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), Margin = new Thickness(0), IsThreeState = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                G.Classes.Add("checks");
+                ToolTip.SetTip(all, L.T("Отметить все / снять все"));
+                all.Click += (s, e) => { bool v = all.IsChecked == true; foreach (var r in items) if (!r.IsHeader) r.Checked = v; };
+                headerCheck = all;
                 G.Columns.Add(new DataGridTemplateColumn
                 {
-                    Header = "", Width = new DataGridLength(34), CanUserSort = false, CanUserResize = false, CanUserReorder = false,
+                    Header = all, Width = new DataGridLength(58), CanUserSort = false, CanUserResize = false, CanUserReorder = false,
                     CellTemplate = new FuncDataTemplate<TRow>((r, ns) =>
                     {
                         var cb = new CheckBox { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), MinWidth = 0 };
@@ -115,9 +125,28 @@ namespace RJWModManager
                 if (sel != null) G.SelectedItem = sel;
             };
             G.KeyDown += (s, e) =>
-            {   // space toggles the check mark of the selected row
-                if (checks && e.Key == Key.Space && G.SelectedItem is TRow) { var r = (TRow)G.SelectedItem; r.Checked = !r.Checked; e.Handled = true; }
+            {   // space toggles the check marks of the selected rows (all of them get the first one's opposite)
+                if (checks && e.Key == Key.Space && G.SelectedItems.Count > 0)
+                {
+                    var sel = G.SelectedItems.OfType<TRow>().ToList(); bool v = !sel[0].Checked;
+                    foreach (var r in sel) r.Checked = v;
+                    e.Handled = true;
+                }
             };
+            if (checks)
+            {
+                var menu = new ContextMenu();
+                Func<string, Action, MenuItem> mi = (t, a) => { var m = new MenuItem { Header = t }; m.Click += (s, e) => a(); return m; };
+                menu.Items.Add(mi(L.T("Отметить выделенные"), () => CheckSelected(true)));
+                menu.Items.Add(mi(L.T("Снять отметку с выделенных"), () => CheckSelected(false)));
+                menu.Items.Add(new Separator());
+                menu.Items.Add(mi(L.T("Отметить все"), () => { foreach (var r in items) if (!r.IsHeader) r.Checked = true; }));
+                menu.Items.Add(mi(L.T("Снять все отметки"), () => { foreach (var r in items) r.Checked = false; }));
+                menu.Items.Add(mi(L.T("Инвертировать отметки"), () => { foreach (var r in items) if (!r.IsHeader) r.Checked = !r.Checked; }));
+                menu.Items.Add(new Separator());
+                menu.Items.Add(mi(L.T("Выделить все строки (Ctrl+A)"), () => G.SelectAll()));
+                G.ContextMenu = menu;
+            }
             Child = G;
         }
 
@@ -164,9 +193,13 @@ namespace RJWModManager
         public IEnumerable<TRow> Rows { get { return items; } }
         public int Count { get { return items.Count; } }
         public object SelectedTag { get { var r = G.SelectedItem as TRow; return r != null ? r.Tag : null; } }
-        public IEnumerable<object> CheckedTags { get { return items.Where(r => r.Checked).Select(r => r.Tag); } }
+        CheckBox headerCheck;
+        public IEnumerable<object> CheckedTags { get { return items.Where(r => r.Checked && !r.IsHeader).Select(r => r.Tag); } }
+        public IEnumerable<object> SelectedTags { get { return G.SelectedItems.OfType<TRow>().Where(r => !r.IsHeader).Select(r => r.Tag); } }
+        /// <summary>Rows selected with the mouse (Shift / Ctrl) get the check mark set or cleared.</summary>
+        public void CheckSelected(bool v) { foreach (var r in G.SelectedItems.OfType<TRow>().ToList()) if (!r.IsHeader) r.Checked = v; }
         public void SetChecked(Func<object, bool> f) { foreach (var r in items) r.Checked = f(r.Tag); }
-        public void ClearSelection() { foreach (var r in items) r.Checked = false; G.SelectedItem = null; }
+        public void ClearSelection() { foreach (var r in items) r.Checked = false; G.SelectedItem = null; if (headerCheck != null) headerCheck.IsChecked = false; }
         public void Select(object tag)
         {
             var r = items.FirstOrDefault(x => Equals(x.Tag, tag));
@@ -347,6 +380,18 @@ namespace RJWModManager
     public static class Dlg
     {
         public static Window Owner;
+        /// <summary>The window a new dialog belongs on: the topmost open one (a dialog may open from another dialog).</summary>
+        static Window Top()
+        {
+            var o = Owner;
+            while (o != null)
+            {
+                var next = o.OwnedWindows.LastOrDefault(w => w.IsVisible);
+                if (next == null) break;
+                o = next;
+            }
+            return o;
+        }
 
         /// <summary>Shows text and buttons; returns the index of the pressed button, -1 when closed.</summary>
         public static async Task<int> Ask(string title, string text, params string[] buttons)
@@ -374,13 +419,40 @@ namespace RJWModManager
             DockPanel.SetDock(bar, Dock.Bottom); root.Children.Add(bar);
             root.Children.Add(new ScrollViewer { Content = body, MaxHeight = 560, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto });
             w.Content = root;
-            if (Owner != null && Owner.IsVisible) await w.ShowDialog(Owner);
+            var top = Top();
+            if (top != null && top.IsVisible) await w.ShowDialog(top);
             else
             {
                 var tcs = new TaskCompletionSource<bool>(); w.Closed += (s, e) => tcs.TrySetResult(true);
                 w.WindowStartupLocation = WindowStartupLocation.CenterScreen; w.Show(); await tcs.Task;
             }
             return result;
+        }
+        /// <summary>One line of text from the user; null when cancelled.</summary>
+        public static async Task<string> AskText(string title, string prompt, string def, Window owner = null)
+        {
+            string result = null;
+            var w = new Window { Title = title, SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Icon = K.Icon, FontFamily = Owner != null ? Owner.FontFamily : FontFamily.Default };
+            var tb = new TextBox { Text = def ?? "", Width = 420 };
+            var ok = new Button { Content = "OK", MinWidth = 96, IsDefault = true, HorizontalContentAlignment = HorizontalAlignment.Center }; ok.Classes.Add("primary");
+            var cancel = new Button { Content = L.T("Отмена"), MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
+            ok.Click += (s, e) => { result = tb.Text; w.Close(); };
+            cancel.Click += (s, e) => w.Close();
+            w.KeyDown += (s, e) => { if (e.Key == Key.Escape) w.Close(); };
+            var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Margin = new Thickness(0, 14, 0, 0) };
+            bar.Children.Add(ok); bar.Children.Add(cancel);
+            var p = new StackPanel { Margin = new Thickness(20, 18, 20, 16), Spacing = 8 };
+            p.Children.Add(new TextBlock { Text = prompt }); p.Children.Add(tb); p.Children.Add(bar);
+            w.Content = p;
+            w.Opened += (s, e) => { tb.Focus(); tb.SelectAll(); };
+            await w.ShowDialog(owner ?? Top());
+            return result;
+        }
+        public static async Task<string> PickFile(string title)
+        {
+            var top = Top(); if (top == null) return null;
+            var r = await top.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions { Title = title, AllowMultiple = false });
+            return r != null && r.Count > 0 ? r[0].TryGetLocalPath() : null;
         }
         public static Task<int> Info(string text, string title = null) { return Ask(title ?? "RJW Mod Manager", text, "OK"); }
         public static async Task<bool> OkCancel(string text, string title) { return await Ask(title, text, "OK", L.T("Отмена")) == 0; }

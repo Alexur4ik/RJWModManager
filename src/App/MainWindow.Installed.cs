@@ -13,6 +13,7 @@ namespace RJWModManager
 {
     public partial class MainWindow
     {
+        bool appUpdateChecked;
         Table lvMods; ComboBox cbModFilter; TextBox tbModFilter, tbModDetails; CheckBox chkForce; Preview prevMods;
 
         Control InstalledPage()
@@ -35,10 +36,11 @@ namespace RJWModManager
                 K.Btn(L.T("Открыть папку"), () => { var m = SelMod(); if (m != null) Open(m.Folder); }),
                 K.Btn(L.T("Открыть страницу"), () => { var m = SelMod(); if (m != null) Open(m.WebUrl); }));
             var bar2 = K.Bar(K.Lbl(L.T("Показать:")), cbModFilter, K.Lbl(L.T("Поиск:")), tbModFilter, chkForce);
+            var bar3 = ModListBar();
             lvMods.G.DoubleTapped += (s, e) => { var m = SelMod(); if (m != null) Open(m.Folder); };
             lvMods.G.SelectionChanged += (s, e) => { var m = SelMod(); if (m != null) ShowMod(m); else tbModDetails.Text = ""; };
             lvMods.G.KeyDown += (s, e) => { if (e.Key == Key.Escape) { ClearSel(lvMods, tbModDetails, prevMods); e.Handled = true; } };
-            return K.Page(split, bar1, bar2);
+            return K.Page(split, bar1, bar3, bar2);
         }
         Mod SelMod() { return lvMods.SelectedTag as Mod; }
 
@@ -73,6 +75,7 @@ namespace RJWModManager
                     if (age.HasValue && age.Value.TotalMinutes < 30) Log.W("Автопроверка обновлений пропущена: последняя была " + (int)age.Value.TotalMinutes + " мин назад (кнопка «Проверить обновления» проверит заново)");
                     else Avalonia.Threading.DispatcherTimer.RunOnce(() => { if (!busy) CheckUpdates(false); else Log.D("Автопроверка отложена: идёт другая операция"); }, TimeSpan.FromMilliseconds(2500));
                 }
+                if (!appUpdateChecked) { appUpdateChecked = true; CheckAppUpdate(); }
             });
         }
 
@@ -161,10 +164,14 @@ namespace RJWModManager
             var local = sel.Where(m => m.Source != "Игра" && m.Source != "Workshop").ToList();
             if (local.Count == 0)
             {
-                var msg0 = (game.Count > 0 ? L.T("Игру и DLC удалить нельзя.") + "\n" : "") +
-                           (ws.Count > 0 ? L.T("Моды из Workshop удаляются отпиской в Steam, иначе Steam скачает их снова:") + "\n" + string.Join("\n", ws.Take(20).Select(m => "• " + m.Name)) : "");
-                if (ws.Count > 0 && ws.Count <= 5) { if (await Dlg.YesNo(msg0 + "\n\n" + L.T("Открыть их страницы в Workshop?"), Title)) foreach (var m in ws) Open(m.WebUrl); }
-                else await Dlg.Info(msg0);
+                if (ws.Count > 0)
+                {   // deleting a Workshop folder is pointless: Steam downloads it again while you are subscribed
+                    var a = await Dlg.Ask(L.T("Удаление модов"), (game.Count > 0 ? L.T("Игру и DLC удалить нельзя.") + "\n\n" : "") +
+                        L.T("Моды из Workshop удаляются отпиской в Steam, иначе Steam скачает их снова:") + "\n" + string.Join("\n", ws.Take(20).Select(m => "• " + m.Name)),
+                        L.T("Отписаться в Steam"), L.T("Отмена"));
+                    if (a == 0) await Unsubscribe(ws.Where(m => m.WorkshopId != null).ToList());
+                }
+                else await Dlg.Info(L.T("Игру и DLC удалить нельзя."));
                 return;
             }
             Func<Mod, List<string>> dependents = m => Db.ActiveMods.Where(a => a != m && a.About.Deps.Any(d => d.PackageId == m.PackageId || d.Alternatives.Contains(m.PackageId))).Select(a => a.Name).ToList();
@@ -213,6 +220,7 @@ namespace RJWModManager
             {
                 if (Db != dbAtStart) { Log.W("Проверка обновлений завершилась после пересканирования — результат применится при следующей проверке"); return; }
                 FillMods(); UpdateNav();
+                if (Git.Broken != null) { SetStatus(L.T("Проверка остановлена: Git повреждён")); var _ = GitBrokenDialog(Git.Broken); return; }
                 var upd = list.Count(m => m.UpdateAvailable);
                 SetStatus(L.T("Обновления есть у ") + upd + L.T(" из ") + list.Count + L.T(" git-модов"));
                 Log.W("Есть обновления: " + string.Join(", ", list.Where(m => m.UpdateAvailable).Select(m => m.Name)));
@@ -245,6 +253,8 @@ namespace RJWModManager
                 var ok = results.Count(r => r.Contains(L.T("обновлён → ").Trim()));
                 Dlg.Fire(L.T("Обновлено: ") + ok + L.T(" из ") + sel.Count + "\n\n" + string.Join("\n", results.Where(r => !r.Contains(L.T("обновлён → ").Trim())).Take(30)), L.T("Обновление"));
                 SetStatus(L.T("Обновлено ") + ok + L.T(" из ") + sel.Count);
+                var bad = results.FirstOrDefault(Git.LooksBroken);
+                if (bad != null) { var _ = GitBrokenDialog(bad); }
             });
         }
     }

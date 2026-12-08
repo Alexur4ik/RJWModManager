@@ -115,7 +115,9 @@ namespace RJWModManager
         }
 
         // ---------------- rules (my list / wiki) ----------------
-        bool Match(string pat, Mod m)
+        bool Match(string pat, Mod m) { return RuleMatch(pat, m); }
+        /// <summary>packageId (with *), ws:&lt;Workshop ID&gt; or name:&lt;name&gt;.</summary>
+        public static bool RuleMatch(string pat, Mod m)
         {
             pat = (pat ?? "").Trim(); if (pat == "") return false;
             if (pat.StartsWith("ws:", StringComparison.OrdinalIgnoreCase)) return m.WorkshopId == pat.Substring(3).Trim();
@@ -147,6 +149,8 @@ namespace RJWModManager
                             foreach (var a in A) foreach (var b in B)
                                     if (a.LoadIndex < b.LoadIndex) Add(Finding.Warn, "Порядок (" + r.Origin + ")", a, b.Name, src + L.T("Должен грузиться после «") + b.Name + "» (#" + b.LoadIndex + L.T("), стоит на #") + a.LoadIndex + note, null, b);
                         break;
+                    case Rule.Top: case Rule.Bottom:
+                        break;      // used only by the load-order sorting
                     default:
                         if (A.Count > 0 && (B == null || B.Count > 0))
                             foreach (var a in A) Add(Finding.Info, "Заметка (" + r.Origin + ")", a, B != null && B.Count > 0 ? B[0].Name : "", src + (r.Note ?? ""));

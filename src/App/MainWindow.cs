@@ -90,6 +90,12 @@ namespace RJWModManager
             var bt = K.Lbl("RJW Mod Manager", "brand");
             brandSub = K.Lbl(L.T("сканирование…"), "muted"); brandSub.FontSize = 12.5; brandSub.Margin = new Thickness(1, 4, 0, 0);
             brand.Children.Add(bt); brand.Children.Add(brandSub);
+            bLaunch = new Button { Content = "▶  " + L.T("Запустить RimWorld"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(10, 9), Margin = new Thickness(0, 12, 0, 0), FontSize = 14.5 };
+            bLaunch.Classes.Add("primary");
+            bLaunch.Click += async (s, e) => { try { await LaunchGame(); } catch (Exception ex) { Log.E("Запуск игры", ex); } };
+            bAppUpdate = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0), IsVisible = false, FontSize = 12.5 };
+            bAppUpdate.Click += (s, e) => { if (bAppUpdate.Tag is string) Open((string)bAppUpdate.Tag); };
+            brand.Children.Add(bLaunch); brand.Children.Add(bAppUpdate);
             DockPanel.SetDock(brand, Dock.Top); side.Children.Add(brand);
 
             var bottom = new StackPanel { Margin = new Thickness(16, 6, 16, 14), Spacing = 4 };

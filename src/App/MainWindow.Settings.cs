@@ -34,6 +34,7 @@ namespace RJWModManager
         }
 
         // ================= Settings page =================
+        ComboBox cbLaunch; TextBox tExe, tArgs; CheckBox chkPreLaunch, chkAppUpd;
         TextBox tGame, tWs, tCfg, tVer, tGit, tWiki, tBlock, tToken, nPages, nLimit, nCache; CheckBox chkVerbose, chkAuto; ListBox lbLogs; ComboBox cbLang;
 
         Grid Section(StackPanel host, string title)
@@ -110,14 +111,29 @@ namespace RJWModManager
             tToken = TextRow(gSearch, L.T("Токен GitHub (необязательно):"), S.GitHubToken, false); tToken.PasswordChar = '•';
             tBlock = TextRow(gSearch, L.T("Свои слова для скрытия в поиске:"), S.ExtraBlockWords, false);
 
-            // 4. updates
+            // 4. launching the game
+            var gRun = Section(host, L.T("Запуск игры"));
+            cbLaunch = K.Combo(260, L.T("Автоматически"), L.T("Через Steam"), L.T("Напрямую (exe игры)"));
+            cbLaunch.SelectedIndex = Math.Max(0, Array.IndexOf(GameLauncher.Modes, S.LaunchMode));
+            var hint = K.Lbl(L.T("«Автоматически»: Steam-копия — через Steam, остальные (GOG, без DRM) — напрямую"), "muted"); hint.MaxWidth = 380;
+            AddRow(gRun, K.Lbl(L.T("Как запускать:")), cbLaunch, hint);
+            tExe = new TextBox { Text = S.GameExe ?? "", HorizontalAlignment = HorizontalAlignment.Stretch, Watermark = L.T("пусто = найти в папке игры") };
+            AddRow(gRun, K.Lbl(L.T("Свой исполняемый файл игры:")), tExe, K.BtnAsync("…", async () => { var f = await Dlg.PickFile(L.T("Исполняемый файл RimWorld")); if (f != null) tExe.Text = f; }));
+            tArgs = new TextBox { Text = S.LaunchArgs ?? "", HorizontalAlignment = HorizontalAlignment.Stretch, Watermark = "-popupwindow -logfile …" };
+            AddRow(gRun, K.Lbl(L.T("Параметры запуска:")), tArgs, null);
+            chkPreLaunch = K.Chk(L.T("проверять список модов перед запуском и предупреждать об ошибках"), S.CheckBeforeLaunch);
+            AddRow(gRun, K.Lbl(L.T("Перед запуском:")), chkPreLaunch, null);
+
+            // 5. updates
             var gUpd = Section(host, L.T("Обновления"));
+            chkAppUpd = K.Chk(L.T("проверять новую версию программы на GitHub (раз в 12 часов)"), S.CheckAppUpdates);
             chkAuto = K.Chk(L.T("проверять обновления git при запуске (только чтение)"), S.AutoCheckUpdates);
             AddRow(gUpd, K.Lbl(L.T("Автопроверка:")), chkAuto, null);
+            AddRow(gUpd, K.Lbl(L.T("Программа:")), chkAppUpd, K.Btn(L.T("Страница релизов"), () => Open(UpdateCheck.ReleasesUrl)));
             gitInfo = K.Lbl(GitInfo(), "muted");
             AddRow(gUpd, K.Lbl("Git:"), gitInfo, GitSetup.Supported ? K.BtnAsync(L.T("Скачать портативный Git"), () => DownloadGit(false)) : null);
 
-            // 5. logs & cache
+            // 6. logs & cache
             var gLog = Section(host, L.T("Логи и кэш"));
             chkVerbose = K.Chk(L.T("подробный лог (каждый HTTP-запрос, команда git, время таблиц)"), S.VerboseLog);
             AddRow(gLog, K.Lbl(L.T("Логи:")), chkVerbose, null);
@@ -166,6 +182,18 @@ namespace RJWModManager
                 L.T("Скачать"), L.T("Не сейчас"));
             if (a == 0) await DownloadGit(true);
         }
+        /// <summary>Git starts but can't reach the network: a damaged install (a broken DLL in the Git folder, antivirus, an interrupted setup).</summary>
+        async Task GitBrokenDialog(string err)
+        {
+            Log.W("Показано сообщение о повреждённом Git: " + Git.Exe);
+            var msg = L.T("Git на этом компьютере повреждён: он запускается, но не может подключиться к серверам (не загружается одна из его библиотек).") + "\n\n" +
+                      L.T("Git:") + " " + Git.Exe + "\n" + L.T("Ошибка:") + " " + U.Short(err ?? "", 300) + "\n\n" +
+                      L.T("Программа тут ни при чём — так же сломаны все команды git с интернетом. Переустановите Git for Windows (64-bit) с git-scm.com, удалив перед этим оставшуюся папку Git. Если файлы снова портятся — проверьте карантин антивируса.");
+            if (!GitSetup.Supported) { await Dlg.Info(msg, "Git"); return; }
+            var a = await Dlg.Ask("Git", msg + "\n\n" + L.T("Или скачайте портативный Git (MinGit, ~35 МБ) — программа будет пользоваться им, системный Git трогать не нужно."),
+                L.T("Скачать портативный Git"), L.T("Закрыть"));
+            if (a == 0) await DownloadGit(true);
+        }
         async Task DownloadGit(bool afterAsk)
         {
             if (!afterAsk && !await Dlg.OkCancel(L.T("Скачать портативный Git (MinGit, ~35 МБ) с официальной страницы Git for Windows на GitHub? Он ляжет в папку данных программы и ничего не установит в систему."), "Git")) return;
@@ -173,11 +201,16 @@ namespace RJWModManager
             RunBg(L.T("Загрузка Git"), () =>
             {
                 err = GitSetup.Install(SetStatus);
-                if (err == null) { Git.Reset(S.GitExe); var ok = Git.Available; }
+                if (err == null)
+                {
+                    // the downloaded git must win over a path set by hand (which may be the broken system one)
+                    if (!string.IsNullOrWhiteSpace(S.GitExe)) { Log.W("Путь к git из настроек сброшен после загрузки портативного Git: " + S.GitExe); S.GitExe = ""; try { S.Save(); } catch { } }
+                    Git.Reset(""); var ok = Git.Available;
+                }
             }, () =>
             {
                 if (err != null) { Dlg.Fire(L.T("Git не скачан: ") + err + "\n\n" + Platform.GitInstallHint(), "Git"); return; }
-                if (gitInfo != null) gitInfo.Text = GitInfo();
+                if (gitInfo != null) gitInfo.Text = GitInfo(); if (tGit != null) tGit.Text = S.GitExe ?? "";
                 SetStatus(Git.Available ? L.T("Git готов: ") + Git.Exe : L.T("Git скачан, но не запускается — подробности в логе"));
             });
         }
@@ -209,6 +242,8 @@ namespace RJWModManager
             S.ExtraBlockWords = tBlock.Text.Trim(); S.AutoCheckUpdates = chkAuto.On();
             S.VerboseLog = chkVerbose.On(); Log.Verbose = S.VerboseLog; S.GitHubToken = tToken.Text.Trim(); Http.GitHubToken = S.GitHubToken;
             S.GitGudPages = K.NumValue(nPages, Settings.PagesMin, Settings.PagesMax); S.SearchCacheHours = K.NumValue(nCache, Settings.CacheMin, Settings.CacheMax); S.AboutFetchLimit = K.NumValue(nLimit, Settings.AboutMin, Settings.AboutMax);
+            S.LaunchMode = GameLauncher.Modes[Math.Max(0, cbLaunch.SelectedIndex)]; S.GameExe = tExe.Text.Trim(); S.LaunchArgs = tArgs.Text.Trim();
+            S.CheckBeforeLaunch = chkPreLaunch.On(); S.CheckAppUpdates = chkAppUpd.On();
             U.ExtraBlock = SplitWords(S.ExtraBlockWords);
             Git.Reset(S.GitExe);
             try { S.Save(); SetStatus(L.T("Настройки сохранены: ") + Settings.FilePath); } catch (Exception ex) { Dlg.Fire(ex.Message); }

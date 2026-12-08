@@ -27,6 +27,36 @@ namespace RJWModManager
             if (args.Length > 1 && args[0] == "unlink") { Platform.Unlink(args[1]); Console.WriteLine("unlinked, exists=" + Directory.Exists(args[1])); return 0; }
             if (args.Length > 4 && args[0] == "install") { Console.WriteLine("install: " + Git.Install(args[1], args[2], args[3], null, args[4] == "-" ? null : args[4], args.Length > 5 ? args[5] : "Inst")); return 0; }
             if (args.Length > 2 && args[0] == "mingit-pick") { string e; var x = GitSetup.Pick(File.ReadAllText(args[1]), args[2] == "arm64", out e); Console.WriteLine(x == null ? "none: " + e : x.Name + " " + x.Size + " " + x.Sha256 + " " + x.Url); return 0; }
+            if (args.Length > 3 && args[0] == "sort")
+            {   // sort <game> <ws> <cfg> [topo|alpha] [keep]
+                var st = new Settings { GameDir = args[1], WorkshopDir = args[2], ConfigDir = args[3] };
+                Log.Init(Settings.DataDir);
+                var db = ModDb.Scan(st);
+                var so = new Sorter(db, db.ActiveMods, Rules.Load(Rules.FilePath)) { Algo = args.Length > 4 && args[4] == "alpha" ? SortAlgo.Alphabetical : SortAlgo.Topological, KeepCurrent = args.Contains("keep") };
+                var r = so.Run();
+                Console.WriteLine("active " + db.ActiveMods.Count + " sorted " + r.Order.Count + " moved " + r.Moved + " problems " + r.Problems.Count);
+                foreach (var p in r.Problems.Take(5)) Console.WriteLine("  ! " + p);
+                // verify: every edge respected
+                var pos = r.Order.Select((m, i) => new { m, i }).ToDictionary(x => x.m, x => x.i);
+                int bad = 0;
+                foreach (var m in r.Order) if (m.About != null) foreach (var d in m.About.Deps) { var x = r.Order.FirstOrDefault(q => q.PackageId == d.PackageId); if (x != null && pos[x] > pos[m]) bad++; }
+                foreach (var m in r.Order) if (m.About != null) foreach (var id in m.About.LoadAfter) { var x = r.Order.FirstOrDefault(q => q.PackageId == id); if (x != null && pos[x] > pos[m]) bad++; }
+                foreach (var m in r.Order) if (m.About != null) foreach (var id in m.About.LoadBefore) { var x = r.Order.FirstOrDefault(q => q.PackageId == id); if (x != null && pos[x] < pos[m]) bad++; }
+                Console.WriteLine("violations after sort: " + bad);
+                for (int i = 0; i < Math.Min(14, r.Order.Count); i++) Console.WriteLine("  " + i.ToString().PadLeft(3) + " T" + r.Tier[r.Order[i]] + " " + r.Order[i].Name + "  <- " + string.Join("; ", r.Reasons.ContainsKey(r.Order[i]) ? r.Reasons[r.Order[i]].Take(2) : new string[0]));
+                return 0;
+            }
+            if (args.Length > 1 && args[0] == "mcwrite")
+            {   // mcwrite <cfgDir>: write the list reversed, then restore the backup
+                Log.Init(Settings.DataDir);
+                var ids = ModList.ReadActive(args[1]); var rev = ids.AsEnumerable().Reverse().ToList();
+                Console.WriteLine("read " + ids.Count + ", write: " + (ModList.Write(args[1], rev, "тест") ?? "ok"));
+                var again = ModList.ReadActive(args[1]);
+                Console.WriteLine("reversed ok: " + again.SequenceEqual(rev));
+                var b = ModList.Backups(); Console.WriteLine("backups " + b.Count + " newest: " + System.IO.Path.GetFileName(b[0].Path) + " count " + b[0].Count + " why '" + b[0].Why + "'");
+                Console.WriteLine("restore: " + (ModList.Restore(args[1], b[0].Path) ?? "ok") + ", back to original: " + ModList.ReadActive(args[1]).SequenceEqual(ids));
+                return 0;
+            }
             if (args.Length < 4) { Console.WriteLine("usage: --cli <mods|compat|search|update|paths> <gameDir> <workshopDir> <configDir> [version] ..."); return 2; }
             Log.Init(Settings.DataDir);
             return Cli(a);
@@ -43,7 +73,7 @@ namespace RJWModManager
             {
                 foreach (var m in db.All.OrderBy(m => m.Active ? m.LoadIndex : 9999))
                     Console.WriteLine((m.Active ? m.LoadIndex.ToString("000") : "---") + " " + m.Source + " " + m.PackageId + " | " + m.Name + " | 1.7:" + m.Supports(db.GameVersion) + " | git:" + m.Branch + " " + (m.Head ?? "").Substring(0, Math.Min(7, (m.Head ?? "").Length)) + " " + m.Remote + (m.RjwRelated ? " [RJW]" : ""));
-                if (a.Length > 6 && a[6] == "check") { Git.CheckUpdates(db.All.Where(m => m.IsGit).Take(10).ToList(), m => Console.WriteLine("  " + m.Name + ": " + m.GitState), CancellationToken.None); }
+                if (a.Length > 6 && a[6] == "check") { Git.CheckUpdates(db.All.Where(m => m.IsGit).Take(10).ToList(), m => Console.WriteLine("  " + m.Name + ": " + m.GitState), CancellationToken.None); Console.WriteLine("Git.Broken = " + (Git.Broken ?? "null")); }
             }
             else if (a[1] == "update")
             {

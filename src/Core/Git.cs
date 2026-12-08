@@ -37,6 +37,10 @@ namespace RJWModManager
             }
         }
         public static bool Bundled;
+        /// <summary>Set when git itself is broken (a damaged DLL, wrong architecture): every network command would fail the same way.</summary>
+        public static string Broken;
+        static readonly Regex brokenRx = new Regex(@"failed to load library|LoadLibraryExW|remote helper '?https?'? aborted|0xc000012f|0xc000007b|0xc0000135|not a valid Win32|не является приложением Win32|не предназначена для выполнения", RegexOptions.IgnoreCase);
+        public static bool LooksBroken(string err) { return !string.IsNullOrEmpty(err) && brokenRx.IsMatch(err); }
         public static void Reset(string exe) { Exe = string.IsNullOrWhiteSpace(exe) ? "git" : exe; available = null; }
 
         public static ProcResult Run(string dir, string args, int timeout = 600000)
@@ -170,8 +174,10 @@ namespace RJWModManager
         public static void CheckUpdates(List<Mod> mods, Action<Mod> done, CancellationToken ct)
         {
             if (!Available) return;
+            Broken = null; int brokenHits = 0;
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             // 8 git processes at a time: more makes Windows (and antivirus scanning each git.exe start) sluggish
-            var opts = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct };
+            var opts = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = stop.Token };
             try
             {
                 Parallel.ForEach(mods.Where(x => x.IsGit && x.Remote != null), opts, m =>
@@ -179,6 +185,12 @@ namespace RJWModManager
                     string br = m.Branch;
                     // no known branch (detached clone without branch record): compare with the server's default branch
                     var r = string.IsNullOrEmpty(br) ? Run(m.GitTop, "ls-remote origin HEAD", 60000) : Run(m.GitTop, "ls-remote --heads origin " + Proc.Q(br), 60000);
+                    if (r.Exit != 0 && LooksBroken(r.Err))
+                    {
+                        // the same failure would repeat for every repository: stop after a few
+                        if (Interlocked.Increment(ref brokenHits) >= 3 && Broken == null) { Broken = U.Short(r.Err, 300); Log.Warn("git не может работать с сетью (повреждена установка Git: " + Exe + ") — проверка остановлена"); stop.Cancel(); }
+                        m.Check = 2; m.GitState = L.T("ошибка: Git повреждён"); done(m); return;
+                    }
                     if (r.Exit != 0) { m.Check = 2; m.GitState = L.T("ошибка: ") + U.Short(r.Err, 120); Log.Warn("Проверка обновлений " + m.Name + ": " + U.Short(r.Err, 300)); done(m); return; }
                     var line = (r.Out ?? "").Split('\n').Select(x => x.Trim()).FirstOrDefault(x => string.IsNullOrEmpty(br) ? x.EndsWith("HEAD") : x.EndsWith("refs/heads/" + br));
                     if (line == null) { m.Check = 2; m.GitState = L.T("ветка ") + (br ?? "HEAD") + L.T(" не найдена на сервере"); Log.Warn("Проверка обновлений " + m.Name + ": " + m.GitState); done(m); return; }

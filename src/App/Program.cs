@@ -13,10 +13,14 @@ namespace RJWModManager
 {
     static class Program
     {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint SetErrorMode(uint mode);
+
         [STAThread]
         static int Main(string[] args)
         {
+            if (OperatingSystem.IsWindows()) { try { SetErrorMode(0x0001 | 0x0002 | 0x8000); } catch { } }   // FAILCRITICALERRORS | NOGPFAULTERRORBOX | NOOPENFILEERRORBOX
             if (args.Length > 0 && args[0] == "--cli") return CliMode.Run(args);
+            if (args.Length > 0 && args[0] == "--steam") return SteamBridge.ChildMain(args);     // short-lived Steam helper (see SteamBridge)
             Log.Init(Settings.DataDir);
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.E("Необработанное исключение (фатальное=" + e.IsTerminating + ")", e.ExceptionObject as Exception);
             System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => { Log.E("Необработанное исключение в фоновой задаче", e.Exception); e.SetObserved(); };

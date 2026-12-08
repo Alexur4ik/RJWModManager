@@ -1,4 +1,4 @@
-RJW Mod Manager 2.0
+RJW Mod Manager 2.1
 ===================
 
 A tool for a RimWorld + RJW modpack on Windows, Linux and macOS. It shows your
@@ -35,7 +35,7 @@ PAGES
     local changes are skipped unless you tick the force option.
     Added / Updated: when the folder appeared and when it was last updated.
     "Delete" moves checked (or the selected) local mods to the Recycle Bin / Trash.
-    Workshop mods are not deleted — unsubscribe in Steam. ModsConfig is not changed.
+    Workshop mods are not deleted — the program offers to unsubscribe in Steam. ModsConfig is not changed.
     Click a column header to sort; Space ticks the selected row; Esc clears.
 
   Compatibility
@@ -47,6 +47,7 @@ PAGES
   My rules
     Incompatible / Requires / Load after / Note. A mod is given by packageId,
     ws:<Workshop ID> or name:<name>; * is a wildcard. Stored in my_rules.json.
+    "Load first" / "Load last" say where sorting puts a mod.
 
   Found mods
     Sources: Libidinous Loader catalogue, GitGud / GitLab.com / Codeberg / GitHub
@@ -58,10 +59,37 @@ PAGES
     mod is already installed you choose: Skip, Replace (old folder to the Recycle
     Bin / Trash, the new one under the same name, so load order is kept; put back if
     the install fails) or Install alongside (folder -2).
+    Results are grouped by source (LL, wiki, GitGud, GitLab, Codeberg, GitHub…);
+    a mod found in several places is in every group. Groups start expanded, ▼/▶
+    collapses; the check box on a header checks the whole group. Untick "by source"
+    to turn grouping off.
+
+MOD LIST, SORTING, LAUNCH
+  The second button row on "Installed" works with the list of enabled mods:
+    Enable / Disable checked — with hints about needed and dependent mods.
+    Sort… — a preview of the new order (Was / Will be / Why here); ModsConfig.xml
+      changes only when you press "Apply". Choose the algorithm: topological (like
+      RimSort) or alphabetical (like RimPy); by default as few mods as possible
+      move. Dependencies, loadAfter / loadBefore, frameworks and your rules count.
+    Profiles… — save and load sets of enabled mods.
+    Backups… — ModsConfig.xml is copied before every change (the last 40 are
+      kept); any copy can be restored.
+    Steam: unsubscribe from checked / subscribe to missing dependencies. Needs
+      Steam running and the Steam version of the game; otherwise the program opens
+      the mod pages in Steam.
+  While RimWorld is running the mod list is not written (the game would overwrite it).
+  Mass selection: Shift/Ctrl + click, Ctrl+A, Space checks the selected rows, the
+  check box in the table header, right-click for the check menu.
+  "▶ Launch RimWorld": a Steam copy starts through Steam, others (GOG, DRM-free)
+  directly; method, own exe and parameters are in Settings → Game launch. The mod
+  list is checked for errors before launch (can be turned off).
+  Every 12 hours the program checks GitHub for a new version (can be turned off).
 
 WHAT IT CHANGES ON DISK
-  Nothing on its own. Files change only through "Update checked", "Install checked"
-  and "Delete". ModsConfig.xml, saves and game files are only read.
+  Nothing on its own. Mod files change only through "Update checked", "Install
+  checked" and "Delete". ModsConfig.xml changes only through enable/disable, "Apply"
+  in sorting, loading a profile, restoring a backup and unsubscribing — always with
+  a backup first. Saves and game files are only read.
 
 SEARCH FILTER
   Projects that sexualise minors are always hidden (built-in, cannot be turned off).

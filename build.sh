@@ -1,4 +1,5 @@
 #!/bin/sh
+export AVALONIA_TELEMETRY_OPTOUT=1
 # Builds self-contained RJW Mod Manager for Windows, Linux and macOS and packs them into out/dist.
 # Needs the .NET 8 SDK. macOS bundles are ad-hoc signed when rcodesign (apple-codesign) or codesign is available —
 # Apple Silicon refuses to start unsigned arm64 programs.

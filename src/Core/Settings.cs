@@ -16,6 +16,12 @@ namespace RJWModManager
         public bool AutoCheckUpdates = true;
         public bool VerboseLog = true;
         public string Language = "";      // empty = ask on first start
+        // game launch: auto (Steam copy → through Steam) / steam / direct; own exe and parameters
+        public string LaunchMode = "auto", LaunchArgs = "", GameExe = "";
+        public bool CheckBeforeLaunch = true, CheckAppUpdates = true;
+        // load-order sorting
+        public string SortAlgo = "topo"; public bool SortKeepCurrent = true;
+        public bool FoundBySource = true;
         public int SearchCacheHours = 6;
         public string GitHubToken = "";
         public string WikiProjects = "Ed86/rjw";
@@ -83,8 +89,9 @@ namespace RJWModManager
     public class Rule
     {
         public string Type, A, B, Note;
-        public const string Incompatible = "Несовместимы", Requires = "Требует", After = "Грузить после", NoteT = "Заметка";
-        public static readonly string[] Types = { Incompatible, Requires, After, NoteT };
+        public const string Incompatible = "Несовместимы", Requires = "Требует", After = "Грузить после", NoteT = "Заметка",
+                            Top = "Грузить в начале", Bottom = "Грузить в конце";
+        public static readonly string[] Types = { Incompatible, Requires, After, NoteT, Top, Bottom };
         public string Origin = "мой список";
     }
 
